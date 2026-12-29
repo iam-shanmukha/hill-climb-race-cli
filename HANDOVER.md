@@ -38,8 +38,10 @@ Decisions:
 - `model.npz` changes only by hand.
 
 Next steps:
-1. Wait for the user's review of the release plan: put the trained drivers into the game menu (no numpy, no documentation
-   needed) and release to PyPI. Nothing of it is built yet. The network runs in plain Python in about 1 ms per decision.
+1. Read `rl/PLAN.md` ("RL Lab" in the game menu: watch, race, train, checkpoints, evaluate; then release to PyPI). The user
+   saved it for later and has NOT approved it; nothing is built. Ask them to say start and to settle its two questions:
+   one release or two (suggested: two), and PyTorch or numpy-only training (suggested: PyTorch). Then begin with step 1.
+   The user wants RL terms, training options and checkpoint options in the menu, not a simplified version.
 2. General driver: still improving when its 20 minutes ended, 16-17% crashes on unseen roads. Continue with
    `--roads 1000 --resume rl/runs/gen-resume/best.pt` and a higher `--crash`.
 3. Ideas: train on other stages (Desert, Arctic...); fine-tune the general driver on the home road.
