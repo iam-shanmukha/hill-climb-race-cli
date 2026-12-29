@@ -10,10 +10,13 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python: ["3.8", "3.10", "3.12", "3.14"]
+        python: ["3.10", "3.12", "3.14"]
         include:
+          - os: ubuntu-22.04  # newer images no longer offer Python 3.8
+            python: "3.8"
           - os: macos-latest
             python: "3.12"
     runs-on: ${{ matrix.os }}

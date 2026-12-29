@@ -9,10 +9,10 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: Release even without a feat or fix commit
+        description: Version bump (auto decides from the commits)
         type: choice
-        options: ["", patch, minor, major]
-        default: ""
+        options: [auto, patch, minor, major]
+        default: auto
 
 permissions:
   contents: read
@@ -47,7 +47,7 @@ jobs:
           github_token: ${{ github.token }}
           git_committer_name: github-actions[bot]
           git_committer_email: 41898282+github-actions[bot]@users.noreply.github.com
-          force: ${{ inputs.force }}
+          force: ${{ inputs.force != 'auto' && inputs.force || '' }}
 
   build:
     needs: version
