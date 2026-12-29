@@ -46,6 +46,17 @@ Progress is saved in `~/.local/share/hillclimb/save.json`.
 
 `pip install -e '.[test]' && pytest`
 
+## Releases
+
+Pushing to `main` releases automatically once the tests pass. The commit type decides the version:
+
+| Commit | Example | Version |
+|---|---|---|
+| `fix:` or `perf:` | `fix: wheel sinks into ice` | 1.0.0 → 1.0.1 |
+| `feat:` | `feat: add cave stage` | 1.0.0 → 1.1.0 |
+| `feat!:` | `feat!: new save format` | 1.0.0 → 2.0.0 |
+| `docs:`, `test:`, `ci:`, `chore:`, `refactor:` | `docs: fix typo` | no release |
+
 ## Credits
 
 Inspired by the classic Hill Climb Racing. This is an unofficial fan project, not affiliated with or endorsed by Fingersoft.

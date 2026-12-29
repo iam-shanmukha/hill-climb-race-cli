@@ -1,29 +1,72 @@
-# Publishing a GitHub release uploads the package to PyPI (trusted publishing).
-name: Publish to PyPI
+# Every push to main is tested. If it contains a feat, fix or perf commit, the
+# version is bumped, tagged and released, and the package goes to PyPI.
+# PyPI trusts this file name and the "pypi" environment: do not rename them.
+name: Release
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Release even without a feat or fix commit
+        type: choice
+        options: ["", patch, minor, major]
+        default: ""
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  test:
+    uses: ./.github/workflows/tests.yml
+
+  version:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      released: ${{ steps.release.outputs.released }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Release exactly the commit that was tested
+        run: git reset --hard "$GITHUB_SHA"
+      - id: release
+        uses: python-semantic-release/python-semantic-release@v10.7.0
+        with:
+          github_token: ${{ github.token }}
+          git_committer_name: github-actions[bot]
+          git_committer_email: 41898282+github-actions[bot]@users.noreply.github.com
+          force: ${{ inputs.force }}
+
   build:
+    needs: version
+    if: needs.version.outputs.released == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
-      - run: python -m pip install build ".[test]"
-      - name: Release tag must match the package version
+      - name: Tag must match the package version
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: test "$TAG" = "v$(python -c 'import hill_climb_race as g; print(g.__version__)')"
-      - run: python -m pytest -q
+      - run: python -m pip install build
       - run: python -m build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -37,7 +80,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/

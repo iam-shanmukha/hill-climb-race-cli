@@ -42,3 +42,18 @@ version = { attr = "hill_climb_race.__version__" }
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+# Versions come from commit messages: fix/perf -> patch, feat -> minor,
+# "feat!:" or a "BREAKING CHANGE:" footer -> major. Other types release nothing.
+[tool.semantic_release]
+version_variables = ["hill_climb_race/__init__.py:__version__"]
+tag_format = "v{version}"
+commit_message = "chore: release v{version}"
+allow_zero_version = false
+
+[tool.semantic_release.commit_parser_options]
+minor_tags = ["feat"]
+patch_tags = ["fix", "perf"]
+
+[tool.semantic_release.changelog]
+exclude_commit_patterns = ["^chore", "^ci", "^test", "^docs", "^refactor"]
