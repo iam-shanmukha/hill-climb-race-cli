@@ -9,6 +9,9 @@ Current state:
 - `rl/model_upgrades.npz` = best of run `up-resume` (from `round3`, `--upgrades 14 --minutes 15 --far 10000 --seed 7
   --lr 3e-4`): 721,919 mean coins in the real game at kit 9/9/9/9, 0 of 8 crashed. Run `up-zero` (from nothing) was worse.
 - `rl.career`: about 160k in race 1, then 680-711k per race; 0 crashes in 8 real races over three careers.
+- `rl/model_general.npz` = best of run `gen-resume` (from `far-14`, `--roads 400 --upgrades 14 --minutes 20 --far 8000
+  --crash 15 --entropy 0.01 --lr 3e-4 --seed 21`): for unseen roads. Numbers in `rl/README.md`, test with `rl.roads`.
+- `far-14` (in `rl/runs/`) holds the single-race record, 841,931 coins at kit 14/9/9/9, but crashes more; not promoted.
 - `rl/model.npz` = best of run `round3`: 163,090 mean coins in the real game, 0 of 8 crashed (2 of 512 in the simulator).
   Built-in autopilot: 59,449. Every race ends out of fuel at about 5,232 m, 16 m before the can at 5,250 m is in reach.
 - Runs `wall-a` and `wall-b` (from `round3`, practice at 4,400-6,500 m) are finished and failed: scores fell to 114k and
@@ -19,7 +22,7 @@ Current state:
 Key facts:
 - Usage, files and design: `rl/README.md`. Environment: `.venv-rl` (uv; numpy, CUDA torch, pytest, pyte). RTX 5060 laptop
   GPU, 16 threads; 10 minutes is about 110M decisions with two runs at once, 180M alone.
-- Lineage: `far5` (from zero) -> `legs` -> `round3` -> `wall-a`, `wall-b`; and `round3` -> `up-resume`. All in `rl/runs/`, which is not in git and only on this machine.
+- Lineage: `far5` (from zero) -> `legs` -> `round3` -> `wall-a`, `wall-b`; and `round3` -> `up-resume` -> `far-14` -> `gen-resume`. All in `rl/runs/`, which is not in git and only on this machine.
 - Repo is `iam-shanmukha/hill-climb-race-cli`: personal, so `GH_TOKEN=$(gh auth token --user iam-shanmukha) gh ...`.
 - Pushing a `feat:`, `fix:` or `perf:` commit to `main` publishes to PyPI. `rl/` is not in the package, so use a type that
   releases nothing (`chore:`, `docs:`) unless a release is wanted.
@@ -35,14 +38,15 @@ Decisions:
 - `model.npz` changes only by hand.
 
 Next steps:
-1. Weak spots of `model_upgrades.npz`: 34% crashes at level 3, 9% at level 6, and 140k instead of 163k with the stock car.
-   Train on more low kits (`random_kits` in `rl/train.py`).
-2. New fuel wall near 11,840 m for every kit from level 9 up. Run `diag.py`-style leg timing there first. Practice starts
-   ended at 10 km, so try `--far 14000`, keeping `--near 0`.
-3. Bigger scope, ask first: other vehicles and stages, which the coins now pay for.
+1. The general driver was still improving when its 20 minutes ended, and still crashes in about 15% of simulated races on
+   unseen roads. Continue with more roads (`--roads 1000 --resume rl/runs/gen-resume/best.pt`) and a higher `--crash`.
+2. Ideas: train on other stages too (Desert, Arctic...), or fine-tune the general driver on the home road.
+3. Other vehicles and stages in careers: ask first.
 4. Ask the user before pushing or opening a PR.
 
 Don't:
+- Trust 4-8 races on one road: road 1002 looked crash-free in 4 races and crashed in 52% of 256.
+- Train on road seeds 1000-1099 (test) or 5000-5031 (checks during training).
 - Judge a career by its last races alone: phases reached before pay a quarter, about 39,000 less per race at 11.8 km.
 - Race at a perfectly steady frame rate more than once: every repeat is identical.
 - Expect flips from `--tricks 10`: it gave none. It was a weak test, since past 3.5 km a flip never reached the old cap.

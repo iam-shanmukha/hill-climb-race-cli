@@ -1,6 +1,7 @@
 """Builds sim.c on first use and wraps it for numpy."""
 
 import ctypes as ct
+import os
 import subprocess
 from pathlib import Path
 
@@ -31,18 +32,24 @@ class Spec(ct.Structure):
         ("nw", ct.c_int32), ("nh", ct.c_int32)]
 
 
+class Road(ct.Structure):
+    _fields_ = [(n, ct.c_void_p) for n in ("h", "cx", "cy", "cv", "fx", "fy", "chunk")] + [
+        (n, ct.c_int32) for n in ("nh", "nc", "nf", "nchunk")]
+
+
 def _library():
     source, lib = HERE / "sim.c", HERE / "build" / "sim.so"
     if not lib.exists() or lib.stat().st_mtime < source.stat().st_mtime:
         lib.parent.mkdir(exist_ok=True)
         # no fused multiply-add: results must equal Python's, bit for bit
+        fresh = lib.with_suffix(f".{os.getpid()}.so")  # never overwrite a library in use
         subprocess.run(["cc", "-O3", "-march=native", "-ffp-contract=off", "-fopenmp", "-shared",
-                        "-fPIC", str(source), "-o", str(lib), "-lm"], check=True)
+                        "-fPIC", str(source), "-o", str(fresh), "-lm"], check=True)
+        fresh.replace(lib)
     c = ct.CDLL(str(lib))
     i, d = ct.c_int, ct.c_double
     c.sim_new.restype = ct.c_void_p
-    c.sim_new.argtypes = [ct.POINTER(Spec), i, i, F64, i, F64, F64, F64, i, I32, i, F64, F64, i,
-                          i, i, ct.c_uint64]
+    c.sim_new.argtypes = [ct.POINTER(Spec), i, i, ct.POINTER(Road), i, i, i, ct.c_uint64]
     c.sim_reset.argtypes = [ct.c_void_p, d, d, d, i, F32]
     c.sim_step.argtypes = [ct.c_void_p, I32, i, d, i, d, d, d, i, F64, F32, F32, I32]
     c.sim_frame.argtypes = [ct.c_void_p, d, i, i]
@@ -87,22 +94,31 @@ class Track:
         self.fx = np.array(cans)
         self.fy = np.array([terrain.height(x) + 1.0 for x in cans])
 
+    def as_road(self) -> Road:
+        """Pointers into the arrays; keep the Track alive as long as they are used."""
+        arrays = dict(h=self.heights, cx=self.cx, cy=self.cy, cv=self.cv,
+                      fx=self.fx, fy=self.fy, chunk=self.chunk)
+        return Road(**{n: a.ctypes.data for n, a in arrays.items()}, nh=len(self.heights),
+                    nc=len(self.cx), nf=len(self.fx), nchunk=len(self.chunk))
+
 
 class Sim:
     """Many cars at once. Defaults: first stage, stock first vehicle.
 
     kits: upgrade levels as (engine, suspension, tyres, special) tuples. Car k drives
-    kit k % len(kits), or a random one in every life with shuffle.
+    kit k % len(kits), or a random one in every life with shuffle. track may be a list of
+    roads: a random one in every life with shuffle, otherwise shared out in turn.
     """
 
     def __init__(self, n, threads=8, seed=0, stage=STAGES[0], vehicle=VEHICLES[0], kits=(STOCK,),
                  shuffle=False, track=None):
         self.c, self.n, self.kits = _library(), n, kits
-        self.track = t = track or Track(stage)
+        tracks = track if isinstance(track, (list, tuple)) else [track or Track(stage)]
+        self.tracks, self.track = tracks, tracks[0]
         specs = (Spec * len(kits))(*(_c_spec(stage, vehicle, dict(zip(PARTS, k))) for k in kits))
+        roads = (Road * len(tracks))(*(t.as_road() for t in tracks))
         self.ptr = self.c.sim_new(
-            specs, len(kits), int(shuffle), t.heights, len(t.heights), t.cx, t.cy, t.cv, len(t.cx),
-            t.chunk, len(t.chunk), t.fx, t.fy, len(t.fx), n, threads, seed)
+            specs, len(kits), int(shuffle), roads, len(tracks), n, threads, seed)
         self.obs = np.zeros((n, SIZE), np.float32)
         self.rew = np.zeros(n, np.float32)
         self.done = np.zeros(n, np.int32)

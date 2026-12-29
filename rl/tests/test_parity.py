@@ -1,6 +1,7 @@
 """The C simulator must be the same game as the Python one."""
 
 import random
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -51,3 +52,20 @@ def test_same_result_as_the_game(stage, vehicle, driver, kit):
             (run.car.x, run.car.y, run.car.angle), abs=1e-6)
         assert s["fuel"][0] == pytest.approx(run.fuel)
     assert {None: 0, "crash": 1, "fuel": 2}[run.over] == s["over"][0]
+
+
+def test_cars_on_different_roads_drive_as_if_alone():
+    stages = [replace(STAGES[0], seed=s) for s in (7, 8, 9)]
+    tracks, act = [Track(s, 1500) for s in stages], np.ones(6, int)
+    weights = np.zeros(6)
+    together = Sim(6, 2, track=tracks, kits=(STOCK, KIT))
+    alone = [Sim(2, 1, track=t, kits=(STOCK, KIT)) for t in tracks]
+    for sim in (together, *alone):
+        sim.reset()
+        for _ in range(150):
+            sim.step(act[:sim.n], weights, auto=False)
+    whole = together.stats()
+    for n, sim in enumerate(alone):
+        np.testing.assert_array_equal(whole["x"][2 * n:2 * n + 2], sim.stats()["x"])
+        np.testing.assert_array_equal(whole["total"][2 * n:2 * n + 2], sim.stats()["total"])
+    assert len(set(whole["x"])) == 6

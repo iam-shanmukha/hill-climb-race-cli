@@ -4,8 +4,11 @@
 """
 
 import math
+from dataclasses import replace
 
 import numpy as np
+
+from hill_climb_race.stages import STAGES
 
 OFFSETS = (-4, -2, -1, 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12,
            14, 17, 20, 24, 28, 33, 38, 44, 50, 58, 66, 75)
@@ -59,6 +62,11 @@ def _next_can(run) -> float:
     """The next can when it is still beyond the part of the road laid out so far."""
     from hill_climb_race.pickups import fuel_position
     return fuel_position(run.stage, run.field._next_fuel)
+
+
+def countryside(seed=None):
+    """The real stage, or one with the same kind of hills in other places."""
+    return STAGES[0] if seed is None else replace(STAGES[0], seed=seed)
 
 
 def parse_kit(text: str) -> tuple:

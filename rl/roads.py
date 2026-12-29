@@ -8,34 +8,27 @@ autopilot drives the same roads, which shows how hard they are.
 import argparse
 import random
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
 
 from hill_climb_race.run import Run, autopilot
-from hill_climb_race.stages import STAGES
 from hill_climb_race.vehicles import PARTS, VEHICLES
 
-from .features import Policy, parse_kit
+from .features import Policy, countryside, parse_kit
 from .sim import Sim, Track
 from .train import WEIGHTS
 
 HERE = Path(__file__).parent
-HOME = STAGES[0]
 FIRST_SEED = 1000  # new roads use seeds from here on; none is used by a stage
-
-
-def road(seed):
-    return HOME if seed is None else replace(HOME, seed=seed)
 
 
 def prepare(job):
     """The road for the simulator, and one race of the autopilot on it in the real game."""
     seed, length, kit = job
-    track = Track(road(seed), length)
-    run = Run(road(seed), VEHICLES[0], dict(zip(PARTS, kit)))
+    track = Track(countryside(seed), length)
+    run = Run(countryside(seed), VEHICLES[0], dict(zip(PARTS, kit)))
     rng = random.Random(seed or 0)
     while not run.over and run.time < 1800:
         run.update(rng.uniform(1 / 62, 1 / 48), *autopilot(run))

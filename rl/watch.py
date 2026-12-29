@@ -19,10 +19,9 @@ from hill_climb_race.app import Loop
 from hill_climb_race.keys import Keyboard
 from hill_climb_race.run import autopilot
 from hill_climb_race.screens import Race
-from hill_climb_race.stages import STAGES
 from hill_climb_race.vehicles import PARTS, VEHICLES
 
-from .features import Driver, Policy, parse_kit
+from .features import Driver, Policy, countryside, parse_kit
 
 HERE = Path(__file__).parent
 FRAME = 1 / 60
@@ -45,13 +44,13 @@ def newest_model() -> Path:
 class Show(Race):
     """A normal survival race with the agent on the pedals."""
 
-    def __init__(self, game, model, kit):
+    def __init__(self, game, model, kit, stage):
         self.kit = kit
         game.profile = dataclasses.replace(
             game.profile, upgrades={VEHICLES[0].key: dict(zip(PARTS, kit))})
         self.model, self.speed, self.use_autopilot = model, 0, False
         self.races, self.top = 0, 0
-        super().__init__(game, STAGES[0], VEHICLES[0], False)
+        super().__init__(game, stage, VEHICLES[0], False)
 
     def _start(self):
         super()._start()
@@ -110,6 +109,8 @@ def main():
     parser.add_argument("--model", type=Path, help="weights to use (default: the newest)")
     parser.add_argument("--kit", type=parse_kit, default=(0, 0, 0, 0),
                         help="upgrade levels: engine,suspension,tyres,4WD (default: 0,0,0,0)")
+    parser.add_argument("--road", type=int, help="drive a random road with this seed, such as "
+                        "1000, instead of the real Countryside")
     args = parser.parse_args()
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("The watch mode needs an interactive terminal.")
@@ -119,7 +120,7 @@ def main():
         try:
             with Keyboard(sys.stdin.fileno(), sys.stdout.fileno()) as keyboard:
                 loop = Loop(Path(folder) / "save.json", keyboard, sys.stdout.fileno())
-                loop.screen = Show(loop.game, args.model, args.kit)
+                loop.screen = Show(loop.game, args.model, args.kit, countryside(args.road))
                 loop.run()
         except (KeyboardInterrupt, EOFError):
             pass

@@ -679,6 +679,10 @@ Tab one car or the leader, N next car, P pause, Q quit. The session is saved onl
 
 ## 10. Limits and next steps
 
+- **Memorising.** The agent described here had largely memorised its road: on 100 unseen roads of the same kind it earned
+  about 24,000 coins instead of 163,000. Training on 400 random roads fixed most of that (72,000), see
+  [README.md](README.md). This is overfitting to the training road, which section 9 calls harmless only because the
+  game always uses the same one.
 - **One stage, one car.** The agent was trained on Countryside with the stock Jeep, and its observation includes where
   it is on that road. It is not expected to work on another stage, vehicle or upgrade level without retraining. That has
   not been measured.

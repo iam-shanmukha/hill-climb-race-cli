@@ -34,7 +34,14 @@ typedef struct {
 typedef struct { double x, y, vx, vy, spin; int grounded; } Wheel;
 
 typedef struct {
+    const double *h, *cx, *cy, *cv, *fx, *fy;
+    const int32_t *chunk; /* first coin at or after each chunk start */
+    int32_t nh, nc, nf, nchunk;
+} Road;
+
+typedef struct {
     const Spec *s; /* this car with its upgrades */
+    const Road *r;
     double x, y, vx, vy, angle, omega;
     Wheel w[MAXW];
     int hull_contact, head_hit;
@@ -49,48 +56,47 @@ typedef struct {
 typedef struct {
     Spec *kits; /* the cars in play; each life drives one of them */
     int nkits, shuffle;
-    const double *h, *cx, *cy, *cv, *fx, *fy;
-    const int32_t *chunk; /* first coin at or after each chunk start */
-    int nh, nc, nf, nchunk, n, threads;
+    Road *roads;
+    int nroads, maxc, maxf, n, threads;
     Env *e;
     uint8_t *got_coin, *got_fuel;
 } Sim;
 
 /* ---------- terrain ---------- */
-static inline double sample(const Sim *S, int i) {
+static inline double sample(const Road *R, int i) {
     if (i < 0) i = 0;
-    if (i >= S->nh) i = S->nh - 1;
-    return S->h[i];
+    if (i >= R->nh) i = R->nh - 1;
+    return R->h[i];
 }
-static inline double height(const Sim *S, double x) {
+static inline double height(const Road *R, double x) {
     double p = (x - X_START) / DX;
     int i = (int)floor(p);
-    double a = sample(S, i);
-    return a + (sample(S, i + 1) - a) * (p - i);
+    double a = sample(R, i);
+    return a + (sample(R, i + 1) - a) * (p - i);
 }
-static inline double slope(const Sim *S, double x) {
+static inline double slope(const Road *R, double x) {
     int i = (int)floor((x - X_START) / DX);
-    return (sample(S, i + 1) - sample(S, i)) / DX;
+    return (sample(R, i + 1) - sample(R, i)) / DX;
 }
-static inline void normal(const Sim *S, double x, double *nx, double *ny) {
-    double s = slope(S, x), k = 1.0 / sqrt(1.0 + s * s);
+static inline void normal(const Road *R, double x, double *nx, double *ny) {
+    double s = slope(R, x), k = 1.0 / sqrt(1.0 + s * s);
     *nx = -s * k; *ny = k;
 }
-static int circle(const Sim *S, double x, double y, double r, double *nx, double *ny, double *pen) {
+static int circle(const Road *R, double x, double y, double r, double *nx, double *ny, double *pen) {
     int lo = (int)floor((x - r - X_START) / DX), hi = (int)floor((x + r - X_START) / DX);
-    double top = sample(S, lo);
-    for (int i = lo + 1; i <= hi + 1; i++) { double v = sample(S, i); if (v > top) top = v; }
+    double top = sample(R, lo);
+    for (int i = lo + 1; i <= hi + 1; i++) { double v = sample(R, i); if (v > top) top = v; }
     if (y - r > top) return 0;
-    double ground = height(S, x);
+    double ground = height(R, x);
     if (y <= ground) {
-        normal(S, x, nx, ny);
+        normal(R, x, nx, ny);
         *pen = r + (ground - y) * *ny;
         return 1;
     }
     double best = r * r, bx = 0, by = 0;
     int found = 0;
     for (int k = lo; k <= hi; k++) {
-        double ax = X_START + k * DX, ay = sample(S, k), ey = sample(S, k + 1) - ay;
+        double ax = X_START + k * DX, ay = sample(R, k), ey = sample(R, k + 1) - ay;
         double t = ((x - ax) * DX + (y - ay) * ey) / (DX * DX + ey * ey);
         t = t < 0 ? 0.0 : t > 1 ? 1.0 : t;
         double dx = x - ax - t * DX, dy = y - ay - t * ey, d2 = dx * dx + dy * dy;
@@ -118,7 +124,7 @@ static void place(const Sim *S, Env *e, double x) {
         half = fmax(half, fabs(s->wx[i]));
     }
     half += 0.6;
-    for (int d = -4; d < 5; d++) top = fmax(top, height(S, x + d * half / 4));
+    for (int d = -4; d < 5; d++) top = fmax(top, height(e->r, x + d * half / 4));
     e->x = x; e->y = top - lowest + 0.05;
     e->vx = e->vy = e->angle = e->omega = 0;
     for (int i = 0; i < s->nw; i++) e->w[i] = (Wheel){x + s->wx[i], e->y + s->wy[i], 0, 0, 0, 0};
@@ -138,7 +144,7 @@ static double pedal_tilt(const Sim *S, const Env *e, int gas, int brake) {
     if (!rear && !front) return e->hull_contact ? 0.0 : way * s->air_control;
     if (rear && front) return 0.0;
     if (gas == front) return way * 0.7 * weight;
-    double lift = fabs(e->angle - atan(slope(S, e->x)));
+    double lift = fabs(e->angle - atan(slope(e->r, e->x)));
     return lift > 0.3 ? way * 0.3 * weight : 0.0;
 }
 static double brake_torque(const Sim *S, const Env *e, int i, double inertia) {
@@ -201,7 +207,7 @@ static void step(const Sim *S, Env *e, int gas, int brake) {
     for (int i = 0; i < s->nw; i++) {
         Wheel *w = &e->w[i];
         double nx, ny, pen, r = s->wr[i], m = s->wheel_mass;
-        w->grounded = circle(S, w->x, w->y, r + 0.006, &nx, &ny, &pen);
+        w->grounded = circle(e->r, w->x, w->y, r + 0.006, &nx, &ny, &pen);
         if (!w->grounded) continue;
         double push = fmax(0.0, pen - 0.006);
         w->x += nx * push; w->y += ny * push;
@@ -234,11 +240,11 @@ static void step(const Sim *S, Env *e, int gas, int brake) {
     for (int i = 0; i < s->nh; i++) {
         double cc = cos(e->angle), ss = sin(e->angle);
         double px = e->x + s->hx[i] * cc - s->hy[i] * ss, py = e->y + s->hx[i] * ss + s->hy[i] * cc;
-        double depth = height(S, px) - py;
+        double depth = height(e->r, px) - py;
         if (depth <= 0) continue;
         e->hull_contact = 1;
         double nx, ny, rx = px - e->x, ry = py - e->y;
-        normal(S, px, &nx, &ny);
+        normal(e->r, px, &nx, &ny);
         double vx = e->vx - e->omega * ry, vy = e->vy + e->omega * rx, vn = vx * nx + vy * ny;
         if (vn < 0) {
             double rn = rx * ny - ry * nx;
@@ -256,8 +262,8 @@ static void step(const Sim *S, Env *e, int gas, int brake) {
     /* head */
     double cc = cos(e->angle), ss = sin(e->angle), nx, ny;
     double hx = e->x + s->head[0] * cc - s->head[1] * ss, hy = e->y + s->head[0] * ss + s->head[1] * cc;
-    normal(S, hx, &nx, &ny);
-    e->head_hit = (hy - height(S, hx)) * ny < s->head[2];
+    normal(e->r, hx, &nx, &ny);
+    e->head_hit = (hy - height(e->r, hx)) * ny < s->head[2];
 }
 
 /* ---------- rules ---------- */
@@ -290,16 +296,16 @@ static void frame(const Sim *S, Env *e, int k, double dt, int gas, int brake) {
         if (e->empty_for > 2.5) e->over = 2;
     }
     /* collect */
-    uint8_t *gc = S->got_coin + (size_t)k * S->nc, *gf = S->got_fuel + (size_t)k * S->nf;
+    uint8_t *gc = S->got_coin + (size_t)k * S->maxc, *gf = S->got_fuel + (size_t)k * S->maxf;
     int ch = (int)floor((e->x - 1.9) / CHUNK);
-    ch = ch < 0 ? 0 : ch >= S->nchunk ? S->nchunk - 1 : ch;
-    for (int i = S->chunk[ch]; i < S->nc && S->cx[i] - e->x < 1.9; i++)
-        if (!gc[i] && fabs(S->cx[i] - e->x) < 1.9 && hypot(S->cx[i] - e->x, S->cy[i] - e->y) < 1.9) {
+    ch = ch < 0 ? 0 : ch >= e->r->nchunk ? e->r->nchunk - 1 : ch;
+    for (int i = e->r->chunk[ch]; i < e->r->nc && e->r->cx[i] - e->x < 1.9; i++)
+        if (!gc[i] && fabs(e->r->cx[i] - e->x) < 1.9 && hypot(e->r->cx[i] - e->x, e->r->cy[i] - e->y) < 1.9) {
             gc[i] = 1;
-            e->earned[0] += floor(S->cv[i] * s->coin_factor);
+            e->earned[0] += floor(e->r->cv[i] * s->coin_factor);
         }
-    for (int i = 0; i < S->nf && S->fx[i] - e->x < 1.9; i++)
-        if (!gf[i] && fabs(S->fx[i] - e->x) < 1.9 && fabs(S->fy[i] - e->y) < 16.0) {
+    for (int i = 0; i < e->r->nf && e->r->fx[i] - e->x < 1.9; i++)
+        if (!gf[i] && fabs(e->r->fx[i] - e->x) < 1.9 && fabs(e->r->fy[i] - e->y) < 16.0) {
             gf[i] = 1; e->fuel = s->fuel; e->cans++;
         }
     /* tricks */
@@ -328,10 +334,10 @@ static const double OFFS[NTERR] = {-4, -2, -1, 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12,
 static void observe(const Sim *S, int k, float *o) {
     const Env *e = &S->e[k];
     const Spec *s = e->s;
-    const uint8_t *gc = S->got_coin + (size_t)k * S->nc, *gf = S->got_fuel + (size_t)k * S->nf;
-    double here = height(S, e->x), up = e->y - here, c = cos(e->angle), sn = sin(e->angle);
+    const uint8_t *gc = S->got_coin + (size_t)k * S->maxc, *gf = S->got_fuel + (size_t)k * S->maxf;
+    double here = height(e->r, e->x), up = e->y - here, c = cos(e->angle), sn = sin(e->angle);
     int j = 0;
-    for (int i = 0; i < NTERR; i++) o[j++] = (height(S, e->x + OFFS[i]) - here) / (fabs(OFFS[i]) + 1.0);
+    for (int i = 0; i < NTERR; i++) o[j++] = (height(e->r, e->x + OFFS[i]) - here) / (fabs(OFFS[i]) + 1.0);
     o[j++] = fmin(up, 3.0) / 1.5; o[j++] = tanh(up / 10.0);
     o[j++] = e->vx / 15.0; o[j++] = e->vy / 10.0;
     o[j++] = sn; o[j++] = c; o[j++] = e->omega / 4.0;
@@ -349,19 +355,19 @@ static void observe(const Sim *S, int k, float *o) {
     o[j++] = e->fuel / s->fuel;
     o[j++] = e->fuel <= 0;
     int f = 0;
-    while (f < S->nf - 1 && (gf[f] || S->fx[f] < e->x - 1.9)) f++;
-    double to_can = S->fx[f] - e->x;
+    while (f < e->r->nf - 1 && (gf[f] || e->r->fx[f] < e->x - 1.9)) f++;
+    double to_can = e->r->fx[f] - e->x;
     o[j++] = to_can / 300.0;
     o[j++] = fmin(to_can / fmax(e->fuel, 1.0), 45.0) / 15.0;
     o[j++] = clamp(log(1.0 + fmax(e->x, 0.0) / 500.0), 0.0, 5.0);
     int ch = (int)floor((e->x - 1.0) / CHUNK);
-    ch = ch < 0 ? 0 : ch >= S->nchunk ? S->nchunk - 1 : ch;
-    int i = S->chunk[ch];
+    ch = ch < 0 ? 0 : ch >= e->r->nchunk ? e->r->nchunk - 1 : ch;
+    int i = e->r->chunk[ch];
     for (int n = 0; n < NCOIN; n++, i++) {
-        while (i < S->nc && (gc[i] || S->cx[i] < e->x - 1.0)) i++;
-        double dx = i < S->nc ? S->cx[i] - e->x : 60.0;
+        while (i < e->r->nc && (gc[i] || e->r->cx[i] < e->x - 1.0)) i++;
+        double dx = i < e->r->nc ? e->r->cx[i] - e->x : 60.0;
         o[j++] = fmin(dx, 60.0) / 20.0;
-        o[j++] = i < S->nc && dx < 60.0 ? (S->cy[i] - e->y) / (dx + 2.0) : 0.0;
+        o[j++] = i < e->r->nc && dx < 60.0 ? (e->r->cy[i] - e->y) / (dx + 2.0) : 0.0;
     }
     for (int n = 0; n < 4; n++) o[j++] = s->level[n] / 10.0;
 }
@@ -377,22 +383,23 @@ static void reset(Sim *S, int k, double near, double far, double p_start, int ji
     memset(e, 0, sizeof *e);
     e->rng = rng;
     e->s = &S->kits[(S->shuffle ? (int)(rnd(e) * S->nkits) : k) % S->nkits];
-    memset(S->got_coin + (size_t)k * S->nc, 0, S->nc);
-    memset(S->got_fuel + (size_t)k * S->nf, 0, S->nf);
+    e->r = &S->roads[(S->shuffle && S->nroads > 1 ? (int)(rnd(e) * S->nroads) : k / S->nkits) % S->nroads];
+    memset(S->got_coin + (size_t)k * S->maxc, 0, S->maxc);
+    memset(S->got_fuel + (size_t)k * S->maxf, 0, S->maxf);
     e->base_dt = 1.0 / 60.0;
     if (jitter) { e->base_dt = 1.0 / 62.0 + rnd(e) * (1.0 / 48.0 - 1.0 / 62.0); e->noise = 0.08; }
     double x = far > 0 && rnd(e) >= p_start ? near + rnd(e) * (far - near) : 0.0;
     if (x > 0 && rnd(e) < 0.4) /* start a leg: at a can */
-        for (int i = 0; i < S->nf; i++) if (S->fx[i] >= x) { x = S->fx[i]; break; }
+        for (int i = 0; i < e->r->nf; i++) if (e->r->fx[i] >= x) { x = e->r->fx[i]; break; }
     place(S, e, x);
     e->phase = 1;
     e->fuel = e->s->fuel;
     if (x > 0) { /* practice start: rolling, with the fuel a decent driver would have left */
         while (x >= phase_start(e->phase + 1)) e->phase++;
         double last = 0;
-        for (int i = 0; i < S->nf && S->fx[i] < x; i++) { last = S->fx[i]; }
+        for (int i = 0; i < e->r->nf && e->r->fx[i] < x; i++) { last = e->r->fx[i]; }
         e->fuel = clamp(e->s->fuel - (x - last) / (9.0 + 8.0 * rnd(e)), 4.0, e->s->fuel);
-        double v = rnd(e) * 14.0, m = slope(S, x), q = 1.0 / sqrt(1.0 + m * m);
+        double v = rnd(e) * 14.0, m = slope(e->r, x), q = 1.0 / sqrt(1.0 + m * m);
         e->angle = 0;
         e->vx = v * q; e->vy = v * m * q;
         for (int i = 0; i < e->s->nw; i++) {
@@ -402,23 +409,28 @@ static void reset(Sim *S, int k, double near, double far, double p_start, int ji
     e->distance = e->empty_mark = e->started = x;
 }
 
-/* Life after life each car gets a random kit (shuffle) or always kit k % nkits. */
-Sim *sim_new(const Spec *kits, int nkits, int shuffle, const double *h, int nh, const double *cx, const double *cy, const double *cv,
-             int nc, const int32_t *chunk, int nchunk, const double *fx, const double *fy, int nf,
+/* With shuffle every life gets a random kit and road. Otherwise car k always
+ * drives kit k % nkits on road (k / nkits) % nroads. */
+Sim *sim_new(const Spec *kits, int nkits, int shuffle, const Road *roads, int nroads,
              int n, int threads, uint64_t seed) {
     Sim *S = calloc(1, sizeof *S);
     S->kits = malloc(nkits * sizeof(Spec));
     memcpy(S->kits, kits, nkits * sizeof(Spec));
-    S->nkits = nkits; S->shuffle = shuffle; S->h = h; S->nh = nh; S->cx = cx; S->cy = cy; S->cv = cv; S->nc = nc;
-    S->chunk = chunk; S->nchunk = nchunk; S->fx = fx; S->fy = fy; S->nf = nf;
+    S->roads = malloc(nroads * sizeof(Road));
+    memcpy(S->roads, roads, nroads * sizeof(Road));
+    S->nkits = nkits; S->nroads = nroads; S->shuffle = shuffle;
+    for (int i = 0; i < nroads; i++) {
+        if (roads[i].nc > S->maxc) S->maxc = roads[i].nc;
+        if (roads[i].nf > S->maxf) S->maxf = roads[i].nf;
+    }
     S->n = n; S->threads = threads;
     S->e = calloc(n, sizeof(Env));
-    S->got_coin = calloc((size_t)n * nc, 1);
-    S->got_fuel = calloc((size_t)n * nf, 1);
+    S->got_coin = calloc((size_t)n * S->maxc, 1);
+    S->got_fuel = calloc((size_t)n * S->maxf, 1);
     for (int k = 0; k < n; k++) S->e[k].rng = (seed + k + 1) * 0x9E3779B97F4A7C15ull;
     return S;
 }
-void sim_free(Sim *S) { free(S->kits); free(S->e); free(S->got_coin); free(S->got_fuel); free(S); }
+void sim_free(Sim *S) { free(S->kits); free(S->roads); free(S->e); free(S->got_coin); free(S->got_fuel); free(S); }
 
 void sim_reset(Sim *S, double near, double far, double p_start, int jitter, float *obs) {
 #pragma omp parallel for num_threads(S->threads)

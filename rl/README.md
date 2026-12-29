@@ -1,7 +1,7 @@
 # Reinforcement learning driver
 
-Neural networks that learn to earn as many coins as possible with the Jeep on Countryside: one for the stock car and one
-for every mix of upgrades. It is a development tool and not part of the published package.
+Neural networks that learn to earn as many coins as possible with the Jeep on Countryside: one for the stock car, one for
+every mix of upgrades, and a general driver for roads it has never seen. It is a development tool and not part of the published package.
 
 New to reinforcement learning? [HOW_IT_WORKS.md](HOW_IT_WORKS.md) explains it step by step with this project.
 
@@ -26,11 +26,15 @@ Each starts with `.venv-rl/bin/python -m`:
 | `rl.train --minutes 10` | Fast training without pictures. Keeps the best version. |
 | `rl.check` | Scores `model.npz` in the real game, without pictures. `--autopilot` scores the built-in driver. |
 | `rl.career` | A whole career from an empty save in the real game: race, buy upgrades, race again. |
+| `rl.roads` | Tests an agent on 100 roads it has never seen, next to the autopilot. |
 | `pytest rl/tests` | Checks that the fast simulator equals the game. |
 
 `rl.watch` and `rl.check` take `--kit 9,9,9,9`: engine, suspension, tyres and 4WD levels. Use it with
 `--model rl/model_upgrades.npz` (`rl.check` takes the file without `--model`). `rl.train --upgrades 14` trains with random
 mixes up to that level.
+
+`rl.watch` and `rl.check` also take `--road 1000` (any number) for a random road, and `rl.train --roads 400` trains on
+random roads. Seeds 1000-1099 are the test roads of `rl.roads`: never train on them.
 
 `rl.watch` without `--model` shows the run in training if one saved in the last two minutes, otherwise `model.npz`.
 Keys are shown on screen or in `--help`. None of these touch your own save file.
@@ -40,6 +44,7 @@ Keys are shown on screen or in `--help`. None of these touch your own save file.
 | Path | Content |
 |---|---|
 | `model_upgrades.npz` | The agent for upgraded cars (levels 0-14), from run `up-resume` |
+| `model_general.npz` | The general driver for any road and upgrades 0-14, from run `gen-resume` |
 | `model.npz` | The chosen agent for the stock car. Nothing overwrites it; copy a better `best.npz` over it by hand. |
 | `runs/<name>/best.npz`, `latest.npz` | Weights for playing |
 | `runs/<name>/best.pt`, `latest.pt` | Weights for continuing with `--resume` |
@@ -106,3 +111,29 @@ network: it races affordable mixes in the simulator and takes the best paid one 
 | seed 2 | 163,528 with 0/0/0/0 | 711,892 with 9/10/7/10 | not run |
 
 No race crashed. Race 3 pays less because the game pays a quarter for phases reached before.
+
+### Unseen roads
+
+`rl.roads` uses 100 roads made by the Countryside recipe with other seeds. In the simulator:
+
+| Driver | Stock car: coins, crashes | Level 9: coins, crashes | Home road, level 9 |
+|---|---|---|---|
+| Built-in autopilot (one race per road) | 21,647, 44% | 56,949, 80% | 21,495 |
+| `model.npz` / `model_upgrades.npz` | 26,210, 72% | 128,107, 76% | 719,982 |
+| `gen-zero`, trained from nothing | 41,721, 8% | 282,344, 15% | 542,088 |
+| **`gen-resume`**, from `far-14`, now `model_general.npz` | **72,219, 16%** | **417,699, 15%** | 588,269 |
+
+The real game agrees, with one race on each of the 100 roads:
+
+| Driver | Stock car: coins, crashes | Level 9: coins, crashes |
+|---|---|---|
+| `model.npz` / `model_upgrades.npz` | 23,988, 69% | 150,543, 68% |
+| **`model_general.npz`** | **72,207, 16%** | **417,216, 17%** |
+
+The home-road drivers had largely memorised their road. Both general drivers trained for 20 minutes on 400 random roads
+that include neither the test roads nor the home road. Results for a single road are noisy: some have a spot that decides
+between a crash and a long race.
+
+`far-14` and `far-20` (15 minutes more on the home road, practice up to 14 km) passed the 11.8 km wall with a strong
+engine: `far-14` reached 13,156 m and 841,931 coins with kit 14/9/9/9, but crashed in 2 of 6 races. In careers with safe
+upgrades it earned about 1% less than `model_upgrades.npz`, which therefore stays the choice for the home road.

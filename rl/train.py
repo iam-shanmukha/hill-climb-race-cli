@@ -3,14 +3,15 @@
 import argparse
 import csv
 import time
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
 import torch
 from torch import nn
 
-from .features import SIZE
-from .sim import STOCK, Sim
+from .features import SIZE, countryside
+from .sim import STOCK, Sim, Track
 
 RUNS = Path(__file__).parent / "runs"
 # reward: per metre, per coin (relative to local coin value), trick cap, crash, out of fuel, per can
@@ -18,6 +19,8 @@ WEIGHTS = np.array([0.05, 0.3, 2.0, 10.0, 5.0, 5.0])
 # upgrade levels used to compare models when training with --upgrades
 TEST_KITS = (STOCK, (3, 3, 3, 3), (6, 6, 6, 6), (9, 9, 9, 9), (12, 12, 12, 12),
              (16, 16, 16, 16))
+# random roads by seed. rl.roads tests on 1000-1099, which must never be trained on.
+TRAIN_ROADS, CHECK_ROADS = 10_000, 5_000
 LIMIT = 300  # seconds of game time before a training race is cut off
 GAMMA, LAMBDA, CLIP = 0.998, 0.95, 0.2
 
@@ -60,6 +63,16 @@ def load_weights(net, path, device):
         missing = SIZE - state[key].shape[1]
         state[key] = nn.functional.pad(state[key], (0, missing))
     net.load_state_dict(state)
+
+
+def _track(seed):
+    return Track(countryside(seed), 16_000)
+
+
+def random_roads(first, count, workers):
+    """Countryside with other seeds: the same kind of hills in other places."""
+    with get_context("spawn").Pool(workers) as pool:
+        return pool.map(_track, range(first, first + count), chunksize=4)
 
 
 def random_kits(n, top, rng):
@@ -161,6 +174,8 @@ def main():
     p.add_argument("--eval-every", type=int, default=50)
     p.add_argument("--upgrades", type=int, default=0,
                    help="train with random upgrades up to this level (default: stock car)")
+    p.add_argument("--roads", type=int, default=0,
+                   help="train on this many random roads instead of the real one")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--resume", type=Path, help="a model.pt to continue from")
     a = p.parse_args()
@@ -179,10 +194,13 @@ def main():
     weights[2], weights[3] = a.tricks, a.crash
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
     kits = random_kits(512, a.upgrades, np.random.default_rng(a.seed)) if a.upgrades else (STOCK,)
-    sim = Sim(a.cars, a.threads, a.seed, kits=kits, shuffle=True)
-    test = Sim(192 if a.upgrades else 64, a.threads, 10_000, track=sim.track,
+    roads = random_roads(TRAIN_ROADS, a.roads, a.threads) if a.roads else None
+    checks = random_roads(CHECK_ROADS, 32, a.threads) if a.roads else None
+    start = time.time()
+    sim = Sim(a.cars, a.threads, a.seed, kits=kits, shuffle=True, track=roads)
+    test = Sim(192 if a.upgrades else 64, a.threads, 10_000, track=checks or sim.track,
                kits=TEST_KITS if a.upgrades else (STOCK,))
-    obs, start, best, n = sim.reset(a.near, a.far, 0.3, True), time.time(), -1.0, 0
+    obs, best, n = sim.reset(a.near, a.far, 0.3, True), -1.0, 0
     with open(out / "log.csv", "w", newline="") as f:
         log = None
         while (spent := (time.time() - start) / 60) < a.minutes:
