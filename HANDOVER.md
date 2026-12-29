@@ -4,7 +4,7 @@ Goal: reinforcement learning drivers that earn the most coins without crashing, 
 Countryside), now also buying upgrades from an empty save. The user wants to watch learning and playing.
 
 Current state:
-- Branch `feat/rl-agent`, committed locally, not pushed, no PR.
+- PAUSED by the user. Branch `feat/rl-agent` is pushed to origin; no PR yet. No training is running.
 - Working: C simulator equal to the Python game (parity tests), PPO trainer, `rl.watch`, `rl.live`, `rl.check`, `rl.career`.
 - `rl/model_upgrades.npz` = best of run `up-resume` (from `round3`, `--upgrades 14 --minutes 15 --far 10000 --seed 7
   --lr 3e-4`): 721,919 mean coins in the real game at kit 9/9/9/9, 0 of 8 crashed. Run `up-zero` (from nothing) was worse.
@@ -38,11 +38,12 @@ Decisions:
 - `model.npz` changes only by hand.
 
 Next steps:
-1. The general driver was still improving when its 20 minutes ended, and still crashes in about 15% of simulated races on
-   unseen roads. Continue with more roads (`--roads 1000 --resume rl/runs/gen-resume/best.pt`) and a higher `--crash`.
-2. Ideas: train on other stages too (Desert, Arctic...), or fine-tune the general driver on the home road.
-3. Other vehicles and stages in careers: ask first.
-4. Ask the user before pushing or opening a PR.
+1. Wait for the user's review of the release plan: put the trained drivers into the game menu (no numpy, no documentation
+   needed) and release to PyPI. Nothing of it is built yet. The network runs in plain Python in about 1 ms per decision.
+2. General driver: still improving when its 20 minutes ended, 16-17% crashes on unseen roads. Continue with
+   `--roads 1000 --resume rl/runs/gen-resume/best.pt` and a higher `--crash`.
+3. Ideas: train on other stages (Desert, Arctic...); fine-tune the general driver on the home road.
+4. Ask the user before opening a PR or merging. Merging `chore:` commits releases nothing; a `feat:` commit publishes.
 
 Don't:
 - Trust 4-8 races on one road: road 1002 looked crash-free in 4 races and crashed in 52% of 256.
