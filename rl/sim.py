@@ -1,0 +1,122 @@
+"""Builds sim.c on first use and wraps it for numpy."""
+
+import ctypes as ct
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+from hill_climb_race.pickups import CHUNK, coin_chunk, fuel_position
+from hill_climb_race.stages import STAGES
+from hill_climb_race.terrain import Terrain
+from hill_climb_race.vehicles import VEHICLES, build_spec
+
+from .features import SIZE
+
+HERE = Path(__file__).parent
+ROAD = 30000.0  # metres of road prepared for training
+STATS = ("x", "y", "angle", "vx", "vy", "omega", "fuel", "time", "distance",
+         "coins", "phases", "air", "flips", "over", "started")
+P = np.ctypeslib.ndpointer
+F64, F32, I32 = P(np.float64), P(np.float32), P(np.int32)
+
+
+class Spec(ct.Structure):
+    _fields_ = [(n, ct.c_double) for n in (
+        "mass", "inertia", "wheel_mass", "torque", "top_speed", "spring", "damping", "travel",
+        "grip", "air_control", "downforce", "fuel", "gravity", "coin_factor")] + [
+        (n, ct.c_double * size) for n, size in (
+            ("wx", 4), ("wy", 4), ("wr", 4), ("wd", 4), ("hx", 8), ("hy", 8), ("head", 3))] + [
+        ("nw", ct.c_int32), ("nh", ct.c_int32)]
+
+
+def _library():
+    source, lib = HERE / "sim.c", HERE / "build" / "sim.so"
+    if not lib.exists() or lib.stat().st_mtime < source.stat().st_mtime:
+        lib.parent.mkdir(exist_ok=True)
+        # no fused multiply-add: results must equal Python's, bit for bit
+        subprocess.run(["cc", "-O3", "-march=native", "-ffp-contract=off", "-fopenmp", "-shared",
+                        "-fPIC", str(source), "-o", str(lib), "-lm"], check=True)
+    c = ct.CDLL(str(lib))
+    i, d = ct.c_int, ct.c_double
+    c.sim_new.restype = ct.c_void_p
+    c.sim_new.argtypes = [ct.POINTER(Spec), F64, i, F64, F64, F64, i, I32, i, F64, F64, i,
+                          i, i, ct.c_uint64]
+    c.sim_reset.argtypes = [ct.c_void_p, d, d, d, i, F32]
+    c.sim_step.argtypes = [ct.c_void_p, I32, i, d, i, d, d, d, i, F64, F32, F32, I32]
+    c.sim_frame.argtypes = [ct.c_void_p, d, i, i]
+    c.sim_observe.argtypes = [ct.c_void_p, F32]
+    c.sim_stats.argtypes = [ct.c_void_p, F64]
+    c.sim_free.argtypes = [ct.c_void_p]
+    return c
+
+
+def _c_spec(stage, vehicle, levels):
+    s = build_spec(vehicle, levels, stage.gravity, 1.0, stage.grip)
+    out = Spec(gravity=stage.gravity, coin_factor=stage.coin_factor,
+               nw=len(s.wheels), nh=len(s.hull))
+    for name in ("mass", "inertia", "wheel_mass", "torque", "top_speed", "spring", "damping",
+                 "travel", "grip", "air_control", "downforce", "fuel"):
+        setattr(out, name, getattr(s, name))
+    for n, (x, y, r, drive) in enumerate(s.wheels):
+        out.wx[n], out.wy[n], out.wr[n], out.wd[n] = x, y, r, drive
+    for n, (x, y) in enumerate(s.hull):
+        out.hx[n], out.hy[n] = x, y
+    out.head[:] = s.head
+    return out
+
+
+class Track:
+    """The stage as arrays, produced by the game's own code."""
+
+    def __init__(self, stage, road=ROAD):
+        terrain = Terrain(stage)
+        terrain.height(road + 200)
+        coins = [c for n in range(1, int(road / CHUNK) + 1) for c in coin_chunk(terrain, n)]
+        cans, n = [], 0
+        while (x := fuel_position(stage, n)) < road:
+            cans.append(x)
+            n += 1
+        self.heights = np.array(terrain._heights)
+        self.cx, self.cy, self.cv = (np.array([getattr(c, a) for c in coins], dtype=np.float64)
+                                     for a in ("x", "y", "value"))
+        self.chunk = np.searchsorted(
+            self.cx, np.arange(int(road / CHUNK) + 1) * CHUNK).astype(np.int32)
+        self.fx = np.array(cans)
+        self.fy = np.array([terrain.height(x) + 1.0 for x in cans])
+
+
+class Sim:
+    """Many cars at once. Defaults: first stage, stock first vehicle."""
+
+    def __init__(self, n, threads=8, seed=0, stage=STAGES[0], vehicle=VEHICLES[0], levels=None,
+                 track=None):
+        self.c, self.n = _library(), n
+        self.track = t = track or Track(stage)
+        self.spec = _c_spec(stage, vehicle, levels or {})
+        self.ptr = self.c.sim_new(
+            ct.byref(self.spec), t.heights, len(t.heights), t.cx, t.cy, t.cv, len(t.cx),
+            t.chunk, len(t.chunk), t.fx, t.fy, len(t.fx), n, threads, seed)
+        self.obs = np.zeros((n, SIZE), np.float32)
+        self.rew = np.zeros(n, np.float32)
+        self.done = np.zeros(n, np.int32)
+
+    def __del__(self):
+        if getattr(self, "ptr", None):
+            self.c.sim_free(self.ptr)
+
+    def reset(self, near=0.0, far=0.0, p_start=1.0, jitter=False):
+        self.args = (near, far, p_start, int(jitter))
+        self.c.sim_reset(self.ptr, *self.args, self.obs)
+        return self.obs
+
+    def step(self, actions, weights, limit=1e9, auto=True, frames=4):
+        self.c.sim_step(self.ptr, actions.astype(np.int32), frames, limit, int(auto), *self.args,
+                        weights, self.obs, self.rew, self.done)
+        return self.obs, self.rew, self.done
+
+    def stats(self) -> dict:
+        out = np.zeros((self.n, len(STATS)))
+        self.c.sim_stats(self.ptr, out)
+        s = dict(zip(STATS, out.T))
+        return {**s, "total": s["coins"] + s["phases"] + s["air"] + s["flips"]}

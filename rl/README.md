@@ -1,0 +1,74 @@
+# Reinforcement learning driver
+
+A neural network that learns to earn as many coins as possible with the game's default values: stock Jeep,
+Countryside, no upgrades, a new save. It is a development tool and not part of the published package.
+
+New to reinforcement learning? [HOW_IT_WORKS.md](HOW_IT_WORKS.md) explains it step by step with this project.
+
+## Setup
+
+Needs Linux, a C compiler with OpenMP (`gcc`) and [uv](https://docs.astral.sh/uv/). A GPU is used when present.
+Run everything from the repository root.
+
+```
+uv venv .venv-rl
+uv pip install --python .venv-rl/bin/python numpy torch pytest
+```
+
+## Commands
+
+Each starts with `.venv-rl/bin/python -m`:
+
+| Command | What it does |
+|---|---|
+| `rl.watch` | The trained agent races in the real game. `--model FILE` picks the weights. |
+| `rl.live` | Watch learning itself, from zero: cars crash, restart and improve. Trains until you quit, then saves. |
+| `rl.train --minutes 10` | Fast training without pictures. Keeps the best version. |
+| `rl.check` | Scores `model.npz` in the real game, without pictures. `--autopilot` scores the built-in driver. |
+| `pytest rl/tests` | Checks that the fast simulator equals the game. |
+
+`rl.watch` without `--model` shows the run in training if one saved in the last two minutes, otherwise `model.npz`.
+Keys are shown on screen or in `--help`. None of these touch your own save file.
+
+## Files
+
+| Path | Content |
+|---|---|
+| `model.npz` | The chosen agent. Nothing overwrites it; copy a better `best.npz` over it by hand. |
+| `runs/<name>/best.npz`, `latest.npz` | Weights for playing |
+| `runs/<name>/best.pt`, `latest.pt` | Weights for continuing with `--resume` |
+| `runs/<name>/log.csv` | Score history |
+| `runs/live-<date>-<time>/` | One `rl.live` session |
+
+`runs/` is not in git. Every run gets a new folder: `rl.train` refuses a `--name` that exists. `rl.live` saves only on
+Q or Ctrl-C, so closing the terminal window loses that session.
+
+## How it works
+
+- **Simulator** (`sim.c`, `sim.py`): a C copy of the physics and career rules, about 970,000 decisions per second against
+  roughly 160x real time for one Python race. Road, coins and cans come from the game's own code.
+- **Sees** (`features.py`): 54 numbers: road shape from 4 m behind to 75 m ahead, speed, tilt, wheels, fuel, the next can
+  and the next four coins.
+- **Decides**: coast, gas or brake, 15 times per second of game time.
+- **Learns** (`train.py`): PPO, two layers of 256. Rewarded for distance, coins (relative to local coin value), tricks and
+  reaching cans; punished for crashing and running dry.
+- **Practice starts**: 70% of training races begin somewhere between `--near` and `--far` metres, often at a can, so hard
+  sections get enough practice. The rest begin at the start line.
+
+If you change `physics.py`, `run.py`, `pickups.py` or `terrain.py`, change `sim.c` to match and run the tests. If you
+change what the agent sees, change both `features.py` and `observe` in `sim.c`, and train again.
+
+## Results
+
+Eight races each in the real game; race 0 is a steady 60 fps, the others have uneven frames.
+
+| Driver | Mean coins | Best | Crashes |
+|---|---|---|---|
+| Built-in autopilot | 59,449 | 62,108 | 1 of 8 |
+| `tricks` (more reward for tricks) | 120,983 | 158,723 | 1 of 8 |
+| `legs` (practice at 2.3-6.5 km) | 150,118 | 160,279 | 0 of 8 |
+| **`round3`** (from `legs`, double crash penalty), now `model.npz` | **163,090** | **163,772** | **0 of 8** |
+
+Two further runs (`wall-a`, `wall-b`) did not improve on `round3`.
+
+What limits the score is fuel: late cans are 330 m apart and a tank lasts 34 seconds at full gas.

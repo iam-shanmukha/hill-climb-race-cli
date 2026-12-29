@@ -46,6 +46,10 @@ Progress is saved in `~/.local/share/hillclimb/save.json`.
 
 `pip install -e '.[test]' && pytest`
 
+## Reinforcement learning
+
+`rl/` trains a neural network to play, and lets you watch it learn and race in the terminal. See [rl/README.md](rl/README.md).
+
 ## Releases
 
 Pushing to `main` releases automatically once the tests pass. The commit type decides the version:
