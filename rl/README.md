@@ -1,7 +1,7 @@
 # Reinforcement learning driver
 
-A neural network that learns to earn as many coins as possible with the game's default values: stock Jeep,
-Countryside, no upgrades, a new save. It is a development tool and not part of the published package.
+Neural networks that learn to earn as many coins as possible with the Jeep on Countryside: one for the stock car and one
+for every mix of upgrades. It is a development tool and not part of the published package.
 
 New to reinforcement learning? [HOW_IT_WORKS.md](HOW_IT_WORKS.md) explains it step by step with this project.
 
@@ -25,7 +25,12 @@ Each starts with `.venv-rl/bin/python -m`:
 | `rl.live` | Watch learning itself, from zero: cars crash, restart and improve. Trains until you quit, then saves. |
 | `rl.train --minutes 10` | Fast training without pictures. Keeps the best version. |
 | `rl.check` | Scores `model.npz` in the real game, without pictures. `--autopilot` scores the built-in driver. |
+| `rl.career` | A whole career from an empty save in the real game: race, buy upgrades, race again. |
 | `pytest rl/tests` | Checks that the fast simulator equals the game. |
+
+`rl.watch` and `rl.check` take `--kit 9,9,9,9`: engine, suspension, tyres and 4WD levels. Use it with
+`--model rl/model_upgrades.npz` (`rl.check` takes the file without `--model`). `rl.train --upgrades 14` trains with random
+mixes up to that level.
 
 `rl.watch` without `--model` shows the run in training if one saved in the last two minutes, otherwise `model.npz`.
 Keys are shown on screen or in `--help`. None of these touch your own save file.
@@ -34,7 +39,8 @@ Keys are shown on screen or in `--help`. None of these touch your own save file.
 
 | Path | Content |
 |---|---|
-| `model.npz` | The chosen agent. Nothing overwrites it; copy a better `best.npz` over it by hand. |
+| `model_upgrades.npz` | The agent for upgraded cars (levels 0-14), from run `up-resume` |
+| `model.npz` | The chosen agent for the stock car. Nothing overwrites it; copy a better `best.npz` over it by hand. |
 | `runs/<name>/best.npz`, `latest.npz` | Weights for playing |
 | `runs/<name>/best.pt`, `latest.pt` | Weights for continuing with `--resume` |
 | `runs/<name>/log.csv` | Score history |
@@ -47,8 +53,8 @@ Q or Ctrl-C, so closing the terminal window loses that session.
 
 - **Simulator** (`sim.c`, `sim.py`): a C copy of the physics and career rules, about 970,000 decisions per second against
   roughly 160x real time for one Python race. Road, coins and cans come from the game's own code.
-- **Sees** (`features.py`): 54 numbers: road shape from 4 m behind to 75 m ahead, speed, tilt, wheels, fuel, the next can
-  and the next four coins.
+- **Sees** (`features.py`): 58 numbers: road shape from 4 m behind to 75 m ahead, speed, tilt, wheels, fuel, the next can
+  and the next four coins, and the four upgrade levels.
 - **Decides**: coast, gas or brake, 15 times per second of game time.
 - **Learns** (`train.py`): PPO, two layers of 256. Rewarded for distance, coins (relative to local coin value), tricks and
   reaching cans; punished for crashing and running dry.
@@ -72,3 +78,31 @@ Eight races each in the real game; race 0 is a steady 60 fps, the others have un
 Two further runs (`wall-a`, `wall-b`) did not improve on `round3`.
 
 What limits the score is fuel: late cans are 330 m apart and a tank lasts 34 seconds at full gas.
+
+### With upgrades
+
+`model_upgrades.npz` continued from `round3` for 15 minutes with random upgrades. 64 simulated races per kit:
+
+| All four parts at level | Mean coins | Mean distance | Crashes |
+|---|---|---|---|
+| 0 | 140,507 | 4,867 m | 0% |
+| 3 | 383,306 | 7,964 m | 34% |
+| 6 | 644,574 | 10,979 m | 9% |
+| 9 | 721,588 | 11,836 m | 0% |
+| 12 | 715,262 | 11,804 m | 2% |
+
+In the real game level 9 earned 721,919 on average over 8 races without a crash. `round3` without retraining earned under
+8,000 at level 9. The next fuel wall is near 11.8 km.
+
+### Careers
+
+`rl.career` lets `model.npz` drive until something is bought, then `model_upgrades.npz`. The buyer is a search, not a
+network: it races affordable mixes in the simulator and takes the best paid one that crashes in at most 2% of races.
+
+| Career | Race 1 | Race 2 | Race 3 |
+|---|---|---|---|
+| seed 0 | 162,845 with 0/0/0/0 | 710,468 with 6/9/12/3 | 679,473 with 11/14/12/5 |
+| seed 1 | 157,259 with 0/0/0/0 | 710,963 with 4/12/9/3 | 685,004 with 11/12/10/5 |
+| seed 2 | 163,528 with 0/0/0/0 | 711,892 with 9/10/7/10 | not run |
+
+No race crashed. Race 3 pays less because the game pays a quarter for phases reached before.

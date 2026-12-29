@@ -61,6 +61,14 @@ def _next_can(run) -> float:
     return fuel_position(run.stage, run.field._next_fuel)
 
 
+def parse_kit(text: str) -> tuple:
+    """"9,4,7,12" -> upgrade levels for engine, suspension, tyres and 4WD."""
+    kit = tuple(int(v) for v in text.split(","))
+    if len(kit) != 4 or min(kit) < 0:
+        raise ValueError("a kit is four levels, such as 9,4,7,12")
+    return kit
+
+
 class Policy:
     """The trained network, run with plain numpy."""
 

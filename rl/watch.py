@@ -8,6 +8,7 @@ autopilot, Q or Ctrl-C quit.
 """
 
 import argparse
+import dataclasses
 import sys
 import tempfile
 import time
@@ -19,9 +20,9 @@ from hill_climb_race.keys import Keyboard
 from hill_climb_race.run import autopilot
 from hill_climb_race.screens import Race
 from hill_climb_race.stages import STAGES
-from hill_climb_race.vehicles import VEHICLES
+from hill_climb_race.vehicles import PARTS, VEHICLES
 
-from .features import Driver, Policy
+from .features import Driver, Policy, parse_kit
 
 HERE = Path(__file__).parent
 FRAME = 1 / 60
@@ -44,7 +45,10 @@ def newest_model() -> Path:
 class Show(Race):
     """A normal survival race with the agent on the pedals."""
 
-    def __init__(self, game, model):
+    def __init__(self, game, model, kit):
+        self.kit = kit
+        game.profile = dataclasses.replace(
+            game.profile, upgrades={VEHICLES[0].key: dict(zip(PARTS, kit))})
         self.model, self.speed, self.use_autopilot = model, 0, False
         self.races, self.top = 0, 0
         super().__init__(game, STAGES[0], VEHICLES[0], False)
@@ -53,7 +57,7 @@ class Show(Race):
         super()._start()
         path = self.model or newest_model()
         self.source = f"{path.parent.name}/{path.name}"
-        self.driver = Driver(Policy(path))
+        self.driver = Driver(Policy(path), self.kit)
         self.waited = 0.0
 
     def bank(self):
@@ -94,7 +98,8 @@ class Show(Race):
     def draw(self, cv):
         super().draw(cv)
         who = "AUTOPILOT" if self.use_autopilot else f"AI {self.source}"
-        text = (f" {who}  {SPEEDS[self.speed]}x  race {self.races + 1}  best {self.top:,}"
+        kit = "" if not any(self.kit) else f"  upgrades {'/'.join(map(str, self.kit))}"
+        text = (f" {who}{kit}  {SPEEDS[self.speed]}x  race {self.races + 1}  best {self.top:,}"
                 f"  {self.run.time:.0f}s ")
         cv.text(1, 2, text, C.INDEX["accent"], C.INDEX["panel"])
 
@@ -103,6 +108,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", type=Path, help="weights to use (default: the newest)")
+    parser.add_argument("--kit", type=parse_kit, default=(0, 0, 0, 0),
+                        help="upgrade levels: engine,suspension,tyres,4WD (default: 0,0,0,0)")
     args = parser.parse_args()
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("The watch mode needs an interactive terminal.")
@@ -112,7 +119,7 @@ def main():
         try:
             with Keyboard(sys.stdin.fileno(), sys.stdout.fileno()) as keyboard:
                 loop = Loop(Path(folder) / "save.json", keyboard, sys.stdout.fileno())
-                loop.screen = Show(loop.game, args.model)
+                loop.screen = Show(loop.game, args.model, args.kit)
                 loop.run()
         except (KeyboardInterrupt, EOFError):
             pass

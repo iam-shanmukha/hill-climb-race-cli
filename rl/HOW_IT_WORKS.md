@@ -6,6 +6,10 @@ this repository's Hill Climb game. It assumes you can read Python and C and have
 The agent plays one stage (Countryside) with one car (the stock Jeep, no upgrades), and tries to earn as many coins as
 possible before it crashes or runs out of fuel.
 
+This describes the stock-car agent. Later the network was also given its four upgrade levels (inputs 54-57), so it now
+sees 58 numbers and has 1,024 more weights in each of its two parts; `model.npz` still uses the first 54. The upgrade
+results and the buyer are in [README.md](README.md).
+
 Contents:
 
 1. The idea
@@ -135,7 +139,7 @@ what you meant. It is computed in `sim_step` in `sim.c`, with weights from `WEIG
 |---|---|---|
 | Distance | 0.05 per metre | For each new metre; rolling back and forth earns nothing |
 | Coins | 0.3 x coins / local coin value | When coins are picked up |
-| Tricks (air time and flips) | 0.3 x bonus / local coin value, at most 2 per decision | On landing a long jump, or completing a flip |
+| Tricks (air time and flips) | 0.3 x bonus / local coin value, capped per decision (2 unless `--tricks` says otherwise) | On landing a long jump, or completing a flip |
 | Fuel can | +5 | When a can is collected |
 | Crash | -10 (`--crash`) | When the driver's head hits the road |
 | Out of fuel | -5 | When the tank is empty and the car has stopped getting further |
@@ -655,7 +659,7 @@ with `coins` as well: a high mean with a low `coins_min` means the agent is good
 ### 9.2 The live screen
 
 `.venv-rl/bin/python -m rl.live` trains from zero while you watch (`rl/live.py`). It is for seeing learning happen. It
-uses 1,024 cars, fixed learning rate and entropy, no practice starts and a minibatch of 8,192, so it is not the same
+uses 1,024 cars, fixed learning rate and entropy, no practice starts, no 300 s time limit and a minibatch of 8,192, so it is not the same
 training as `rl.train`.
 
 | On screen | Meaning |
@@ -678,13 +682,13 @@ Tab one car or the leader, N next car, P pause, Q quit. The session is saved onl
 - **One stage, one car.** The agent was trained on Countryside with the stock Jeep, and its observation includes where
   it is on that road. It is not expected to work on another stage, vehicle or upgrade level without retraining. That has
   not been measured.
-- **Fuel is the current limit.** Late cans are 330 m apart and a tank lasts 34 s at full gas.
+- **Fuel is the current limit** for the stock car. Late cans are 330 m apart and a tank lasts 34 s at full gas.
 - **The evidence is thin.** One run per setting, 64-race tests, 8-race real checks.
 - **Reward and score differ** (section 3).
 
 Possible next steps, none tried unless stated:
 
-- Spend earned coins on upgrades and retrain (the next idea in `HANDOVER.md`, since the wall runs did not pass 5,250 m).
+- Spend earned coins on upgrades and retrain. This has since been done, see [README.md](README.md).
 - Run each setting with several seeds, and test candidates over hundreds of races before choosing.
 - Change one thing at a time when you want to know the cause.
 - Add the phase bonus to the reward, or weigh late coins more, and see whether the score follows.
