@@ -37,6 +37,7 @@ RATE = 15  # decisions per second of game time
 SPEEDS = (1, 2, 4, 8, 16, 1000)  # the last one: as fast as the computer can
 BUDGET = 0.04  # seconds of simulation per picture
 LESSON = 64  # decisions between lessons
+LONGEST = 3600  # seconds of game time; long enough never to cut off a good race
 MOURN = 1.0  # seconds the followed car's wreck stays in view
 GHOSTS = 40
 BARS = " ▁▂▃▄▅▆▇█"
@@ -66,7 +67,8 @@ class Learner:
     def step(self):
         """Returns the cars that ended: [(car, why, x, y)]."""
         self.before = self.now
-        self.obs, row = experience(self.net, self.sim, self.obs, WEIGHTS, self.device)
+        self.obs, row = experience(self.net, self.sim, self.obs, WEIGHTS, self.device,
+                                   LONGEST)
         self.now = self.sim.stats()
         self.rows.append(row)
         self.decisions += self.sim.n

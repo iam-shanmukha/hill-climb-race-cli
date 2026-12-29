@@ -92,13 +92,13 @@ def update(net, opt, batch, entropy, epochs, size):
             opt.step()
 
 
-def experience(net, sim, obs, weights, device):
+def experience(net, sim, obs, weights, device, limit=LIMIT):
     """One decision for every car. Returns the new view and what there is to learn from."""
     x = torch.from_numpy(obs).to(device, copy=True)
     with torch.no_grad():
         dist, value = torch.distributions.Categorical(logits=net.pi(x)), net.v(x).squeeze(-1)
         action = dist.sample()
-    obs, rew, done = sim.step(action.cpu().numpy(), weights, LIMIT)
+    obs, rew, done = sim.step(action.cpu().numpy(), weights, limit)
     ended = torch.from_numpy(done).to(device, copy=True)
     # running out of time is not a failure: credit what was still to come
     reward = torch.from_numpy(rew).to(device, copy=True) + GAMMA * value * (ended == 3)
