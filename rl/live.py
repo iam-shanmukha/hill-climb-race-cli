@@ -30,7 +30,7 @@ from hill_climb_race.stages import STAGES
 from hill_climb_race.vehicles import VEHICLES
 
 from .sim import Sim
-from .train import WEIGHTS, Net, experience, learn, new_run
+from .train import WEIGHTS, Net, experience, learn, load_weights, new_run
 
 I = C.INDEX
 RATE = 15  # decisions per second of game time
@@ -52,7 +52,7 @@ class Learner:
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.net = Net(256).to(self.device)
         if resume:
-            self.net.load_state_dict(torch.load(resume, map_location=self.device))
+            load_weights(self.net, resume, self.device)
         self.opt = torch.optim.Adam(self.net.parameters(), lr=4e-4, eps=1e-5)
         self.sim = Sim(cars, threads, seed)
         self.obs = self.sim.reset(jitter=True)

@@ -10,11 +10,13 @@ import torch
 from torch import nn
 
 from .features import SIZE
-from .sim import Sim
+from .sim import STOCK, Sim
 
 RUNS = Path(__file__).parent / "runs"
 # reward: per metre, per coin (relative to local coin value), trick cap, crash, out of fuel, per can
 WEIGHTS = np.array([0.05, 0.3, 2.0, 10.0, 5.0, 5.0])
+# upgrade levels used to compare models when training with --upgrades
+TEST_KITS = (STOCK, (3, 3, 3, 3), (6, 6, 6, 6), (9, 9, 9, 9), (12, 12, 12, 12))
 LIMIT = 300  # seconds of game time before a training race is cut off
 GAMMA, LAMBDA, CLIP = 0.998, 0.95, 0.2
 
@@ -49,6 +51,24 @@ class Net(nn.Module):
         temporary.replace(path)  # a watcher never sees half a file
 
 
+def load_weights(net, path, device):
+    """Load a .pt file. Models from before the upgrades were visible still fit:
+    their missing inputs start with weight zero, so they drive as before."""
+    state = torch.load(path, map_location=device)
+    for key in ("pi.0.weight", "v.0.weight"):
+        missing = SIZE - state[key].shape[1]
+        state[key] = nn.functional.pad(state[key], (0, missing))
+    net.load_state_dict(state)
+
+
+def random_kits(n, top, rng):
+    """Upgrade mixes for training: one in five stock, the rest around a common level."""
+    base = rng.uniform(0, top, (n, 1))
+    kits = np.clip(np.rint(base + rng.uniform(-4, 4, (n, 4))), 0, top).astype(int)
+    kits[: n // 5] = 0
+    return [tuple(int(v) for v in k) for k in kits]
+
+
 @torch.no_grad()
 def evaluate(net, sim, device, minutes=30, jitter=True):
     """Real races from the start line with the best-known action every time."""
@@ -59,7 +79,12 @@ def evaluate(net, sim, device, minutes=30, jitter=True):
         if done.all():
             break
     s = sim.stats()
-    return {"coins": s["total"].mean(), "coins_median": np.median(s["total"]),
+    kits = getattr(sim, "kits", (STOCK,))
+    each = [s["total"][k::len(kits)].mean() for k in range(len(kits))]
+    extra = {f"kit{kit[0]}": c for kit, c in zip(kits, each)} if len(kits) > 1 else {}
+    # the geometric mean counts a 10% gain the same for a weak and a strong car
+    return {"coins": float(np.exp(np.mean(np.log(np.maximum(each, 1))))), **extra,
+            "coins_median": np.median(s["total"]),
             "coins_min": s["total"].min(), "coins_max": s["total"].max(),
             "distance": s["distance"].mean(), "crash": (s["over"] == 1).mean(),
             "dry": (s["over"] == 2).mean(), "minutes": s["time"].mean() / 60}
@@ -130,6 +155,8 @@ def main():
     p.add_argument("--crash", type=float, default=10, help="penalty for a crash")
     p.add_argument("--far", type=float, default=5000, help="practice starts up to here, metres")
     p.add_argument("--eval-every", type=int, default=50)
+    p.add_argument("--upgrades", type=int, default=0,
+                   help="train with random upgrades up to this level (default: stock car)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--resume", type=Path, help="a model.pt to continue from")
     a = p.parse_args()
@@ -143,12 +170,14 @@ def main():
     print(f"Saving to {out}", flush=True)
     net = Net(a.width).to(device)
     if a.resume:
-        net.load_state_dict(torch.load(a.resume, map_location=device))
+        load_weights(net, a.resume, device)
     weights = WEIGHTS.copy()
     weights[2], weights[3] = a.tricks, a.crash
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
-    sim = Sim(a.cars, a.threads, a.seed)
-    test = Sim(64, a.threads, 10_000, track=sim.track)
+    kits = random_kits(512, a.upgrades, np.random.default_rng(a.seed)) if a.upgrades else (STOCK,)
+    sim = Sim(a.cars, a.threads, a.seed, kits=kits, shuffle=True)
+    test = Sim(160 if a.upgrades else 64, a.threads, 10_000, track=sim.track,
+               kits=TEST_KITS if a.upgrades else (STOCK,))
     obs, start, best, n = sim.reset(a.near, a.far, 0.3, True), time.time(), -1.0, 0
     with open(out / "log.csv", "w", newline="") as f:
         log = None

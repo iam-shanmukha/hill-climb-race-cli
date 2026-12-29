@@ -17,7 +17,7 @@
 #define MAXH 8
 #define NTERR 25
 #define NCOIN 4
-#define NOBS 54
+#define NOBS 58
 #define PI 3.14159265358979323846
 #define TAU (2.0 * PI)
 
@@ -27,12 +27,14 @@ typedef struct {
     double wx[MAXW], wy[MAXW], wr[MAXW], wd[MAXW];
     double hx[MAXH], hy[MAXH];
     double head[3];
+    double level[4]; /* engine, suspension, tyres, special */
     int32_t nw, nh;
 } Spec;
 
 typedef struct { double x, y, vx, vy, spin; int grounded; } Wheel;
 
 typedef struct {
+    const Spec *s; /* this car with its upgrades */
     double x, y, vx, vy, angle, omega;
     Wheel w[MAXW];
     int hull_contact, head_hit;
@@ -45,7 +47,8 @@ typedef struct {
 } Env;
 
 typedef struct {
-    Spec s;
+    Spec *kits; /* the cars in play; each life drives one of them */
+    int nkits, shuffle;
     const double *h, *cx, *cy, *cv, *fx, *fy;
     const int32_t *chunk; /* first coin at or after each chunk start */
     int nh, nc, nf, nchunk, n, threads;
@@ -104,11 +107,11 @@ static int circle(const Sim *S, double x, double y, double r, double *nx, double
 static inline double clamp(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 static inline int airborne(const Sim *S, const Env *e) {
     if (e->hull_contact) return 0;
-    for (int i = 0; i < S->s.nw; i++) if (e->w[i].grounded) return 0;
+    for (int i = 0; i < e->s->nw; i++) if (e->w[i].grounded) return 0;
     return 1;
 }
 static void place(const Sim *S, Env *e, double x) {
-    const Spec *s = &S->s;
+    const Spec *s = e->s;
     double lowest = 1e9, half = 0, top = -1e18;
     for (int i = 0; i < s->nw; i++) {
         lowest = fmin(lowest, s->wy[i] - s->wr[i]);
@@ -122,7 +125,7 @@ static void place(const Sim *S, Env *e, double x) {
     e->hull_contact = e->head_hit = 0;
 }
 static double pedal_tilt(const Sim *S, const Env *e, int gas, int brake) {
-    const Spec *s = &S->s;
+    const Spec *s = e->s;
     if (gas == brake) return 0.0;
     double way = gas ? 1.0 : -1.0, mx = s->wx[0];
     int rear = 0, front = 0;
@@ -130,7 +133,7 @@ static double pedal_tilt(const Sim *S, const Env *e, int gas, int brake) {
         if (e->w[i].grounded) { if (s->wx[i] < 0) rear = 1; if (s->wx[i] > 0) front = 1; }
         mx = fmax(mx, s->wx[i]);
     }
-    double weight = s->mass * S->s.gravity * mx / s->inertia;
+    double weight = s->mass * e->s->gravity * mx / s->inertia;
     if (e->hull_contact && cos(e->angle) < 0.35) return way * fmax(1.3 * weight, s->air_control);
     if (!rear && !front) return e->hull_contact ? 0.0 : way * s->air_control;
     if (rear && front) return 0.0;
@@ -139,7 +142,7 @@ static double pedal_tilt(const Sim *S, const Env *e, int gas, int brake) {
     return lift > 0.3 ? way * 0.3 * weight : 0.0;
 }
 static double brake_torque(const Sim *S, const Env *e, int i, double inertia) {
-    const Spec *s = &S->s;
+    const Spec *s = e->s;
     double spin = e->w[i].spin, r = s->wr[i];
     if (spin > 0.5) {
         double weight = (s->mass + s->wheel_mass * s->nw) * s->gravity;
@@ -150,7 +153,7 @@ static double brake_torque(const Sim *S, const Env *e, int i, double inertia) {
     return -s->torque * 0.55 * s->wd[i] * fmax(0.0, 1.0 + spin / limit);
 }
 static void step(const Sim *S, Env *e, int gas, int brake) {
-    const Spec *s = &S->s;
+    const Spec *s = e->s;
     double in[MAXW];
     /* drive */
     double tilt = pedal_tilt(S, e, gas, brake);
@@ -269,7 +272,7 @@ static double coin_value(double x) {
 }
 
 static void frame(const Sim *S, Env *e, int k, double dt, int gas, int brake) {
-    const Spec *s = &S->s;
+    const Spec *s = e->s;
     e->time += dt;
     if (e->fuel <= 0) gas = brake = 0;
     e->debt += dt;
@@ -324,7 +327,7 @@ static const double OFFS[NTERR] = {-4, -2, -1, 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12,
 /* Keep in step with features.py. */
 static void observe(const Sim *S, int k, float *o) {
     const Env *e = &S->e[k];
-    const Spec *s = &S->s;
+    const Spec *s = e->s;
     const uint8_t *gc = S->got_coin + (size_t)k * S->nc, *gf = S->got_fuel + (size_t)k * S->nf;
     double here = height(S, e->x), up = e->y - here, c = cos(e->angle), sn = sin(e->angle);
     int j = 0;
@@ -360,6 +363,7 @@ static void observe(const Sim *S, int k, float *o) {
         o[j++] = fmin(dx, 60.0) / 20.0;
         o[j++] = i < S->nc && dx < 60.0 ? (S->cy[i] - e->y) / (dx + 2.0) : 0.0;
     }
+    for (int n = 0; n < 4; n++) o[j++] = s->level[n] / 10.0;
 }
 
 static double rnd(Env *e) {
@@ -372,6 +376,7 @@ static void reset(Sim *S, int k, double near, double far, double p_start, int ji
     uint64_t rng = e->rng;
     memset(e, 0, sizeof *e);
     e->rng = rng;
+    e->s = &S->kits[(S->shuffle ? (int)(rnd(e) * S->nkits) : k) % S->nkits];
     memset(S->got_coin + (size_t)k * S->nc, 0, S->nc);
     memset(S->got_fuel + (size_t)k * S->nf, 0, S->nf);
     e->base_dt = 1.0 / 60.0;
@@ -381,27 +386,30 @@ static void reset(Sim *S, int k, double near, double far, double p_start, int ji
         for (int i = 0; i < S->nf; i++) if (S->fx[i] >= x) { x = S->fx[i]; break; }
     place(S, e, x);
     e->phase = 1;
-    e->fuel = S->s.fuel;
+    e->fuel = e->s->fuel;
     if (x > 0) { /* practice start: rolling, with the fuel a decent driver would have left */
         while (x >= phase_start(e->phase + 1)) e->phase++;
         double last = 0;
         for (int i = 0; i < S->nf && S->fx[i] < x; i++) { last = S->fx[i]; }
-        e->fuel = clamp(S->s.fuel - (x - last) / (9.0 + 8.0 * rnd(e)), 4.0, S->s.fuel);
+        e->fuel = clamp(e->s->fuel - (x - last) / (9.0 + 8.0 * rnd(e)), 4.0, e->s->fuel);
         double v = rnd(e) * 14.0, m = slope(S, x), q = 1.0 / sqrt(1.0 + m * m);
         e->angle = 0;
         e->vx = v * q; e->vy = v * m * q;
-        for (int i = 0; i < S->s.nw; i++) {
-            e->w[i].vx = e->vx; e->w[i].vy = e->vy; e->w[i].spin = v / S->s.wr[i];
+        for (int i = 0; i < e->s->nw; i++) {
+            e->w[i].vx = e->vx; e->w[i].vy = e->vy; e->w[i].spin = v / e->s->wr[i];
         }
     }
     e->distance = e->empty_mark = e->started = x;
 }
 
-Sim *sim_new(const Spec *s, const double *h, int nh, const double *cx, const double *cy, const double *cv,
+/* Life after life each car gets a random kit (shuffle) or always kit k % nkits. */
+Sim *sim_new(const Spec *kits, int nkits, int shuffle, const double *h, int nh, const double *cx, const double *cy, const double *cv,
              int nc, const int32_t *chunk, int nchunk, const double *fx, const double *fy, int nf,
              int n, int threads, uint64_t seed) {
     Sim *S = calloc(1, sizeof *S);
-    S->s = *s; S->h = h; S->nh = nh; S->cx = cx; S->cy = cy; S->cv = cv; S->nc = nc;
+    S->kits = malloc(nkits * sizeof(Spec));
+    memcpy(S->kits, kits, nkits * sizeof(Spec));
+    S->nkits = nkits; S->shuffle = shuffle; S->h = h; S->nh = nh; S->cx = cx; S->cy = cy; S->cv = cv; S->nc = nc;
     S->chunk = chunk; S->nchunk = nchunk; S->fx = fx; S->fy = fy; S->nf = nf;
     S->n = n; S->threads = threads;
     S->e = calloc(n, sizeof(Env));
@@ -410,7 +418,7 @@ Sim *sim_new(const Spec *s, const double *h, int nh, const double *cx, const dou
     for (int k = 0; k < n; k++) S->e[k].rng = (seed + k + 1) * 0x9E3779B97F4A7C15ull;
     return S;
 }
-void sim_free(Sim *S) { free(S->e); free(S->got_coin); free(S->got_fuel); free(S); }
+void sim_free(Sim *S) { free(S->kits); free(S->e); free(S->got_coin); free(S->got_fuel); free(S); }
 
 void sim_reset(Sim *S, double near, double far, double p_start, int jitter, float *obs) {
 #pragma omp parallel for num_threads(S->threads)
@@ -438,7 +446,7 @@ void sim_step(Sim *S, const int32_t *act, int frames, double limit, int autorese
             double dt = e->noise > 0 ? e->base_dt * (1.0 + e->noise * (2.0 * rnd(e) - 1.0)) : e->base_dt;
             frame(S, e, k, dt, act[k] == 1, act[k] == 2);
         }
-        double unit = coin_value(d0) * S->s.coin_factor;
+        double unit = coin_value(d0) * e->s->coin_factor;
         double r = rw[0] * (e->distance - d0) + rw[1] * (e->earned[0] - c0) / unit;
         r += fmin(rw[2], rw[1] * (e->earned[2] - a0 + e->earned[3] - f0) / unit);
         r += rw[5] * (e->cans - n0);

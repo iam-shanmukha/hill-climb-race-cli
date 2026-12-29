@@ -9,7 +9,7 @@ import numpy as np
 from hill_climb_race.pickups import CHUNK, coin_chunk, fuel_position
 from hill_climb_race.stages import STAGES
 from hill_climb_race.terrain import Terrain
-from hill_climb_race.vehicles import VEHICLES, build_spec
+from hill_climb_race.vehicles import PARTS, VEHICLES, build_spec
 
 from .features import SIZE
 
@@ -17,6 +17,7 @@ HERE = Path(__file__).parent
 ROAD = 30000.0  # metres of road prepared for training
 STATS = ("x", "y", "angle", "vx", "vy", "omega", "fuel", "time", "distance",
          "coins", "phases", "air", "flips", "over", "started")
+STOCK = (0, 0, 0, 0)
 P = np.ctypeslib.ndpointer
 F64, F32, I32 = P(np.float64), P(np.float32), P(np.int32)
 
@@ -26,7 +27,7 @@ class Spec(ct.Structure):
         "mass", "inertia", "wheel_mass", "torque", "top_speed", "spring", "damping", "travel",
         "grip", "air_control", "downforce", "fuel", "gravity", "coin_factor")] + [
         (n, ct.c_double * size) for n, size in (
-            ("wx", 4), ("wy", 4), ("wr", 4), ("wd", 4), ("hx", 8), ("hy", 8), ("head", 3))] + [
+            ("wx", 4), ("wy", 4), ("wr", 4), ("wd", 4), ("hx", 8), ("hy", 8), ("head", 3), ("level", 4))] + [
         ("nw", ct.c_int32), ("nh", ct.c_int32)]
 
 
@@ -40,7 +41,7 @@ def _library():
     c = ct.CDLL(str(lib))
     i, d = ct.c_int, ct.c_double
     c.sim_new.restype = ct.c_void_p
-    c.sim_new.argtypes = [ct.POINTER(Spec), F64, i, F64, F64, F64, i, I32, i, F64, F64, i,
+    c.sim_new.argtypes = [ct.POINTER(Spec), i, i, F64, i, F64, F64, F64, i, I32, i, F64, F64, i,
                           i, i, ct.c_uint64]
     c.sim_reset.argtypes = [ct.c_void_p, d, d, d, i, F32]
     c.sim_step.argtypes = [ct.c_void_p, I32, i, d, i, d, d, d, i, F64, F32, F32, I32]
@@ -63,6 +64,7 @@ def _c_spec(stage, vehicle, levels):
     for n, (x, y) in enumerate(s.hull):
         out.hx[n], out.hy[n] = x, y
     out.head[:] = s.head
+    out.level[:] = [levels.get(p, 0) for p in PARTS]
     return out
 
 
@@ -87,15 +89,19 @@ class Track:
 
 
 class Sim:
-    """Many cars at once. Defaults: first stage, stock first vehicle."""
+    """Many cars at once. Defaults: first stage, stock first vehicle.
 
-    def __init__(self, n, threads=8, seed=0, stage=STAGES[0], vehicle=VEHICLES[0], levels=None,
-                 track=None):
-        self.c, self.n = _library(), n
+    kits: upgrade levels as (engine, suspension, tyres, special) tuples. Car k drives
+    kit k % len(kits), or a random one in every life with shuffle.
+    """
+
+    def __init__(self, n, threads=8, seed=0, stage=STAGES[0], vehicle=VEHICLES[0], kits=(STOCK,),
+                 shuffle=False, track=None):
+        self.c, self.n, self.kits = _library(), n, kits
         self.track = t = track or Track(stage)
-        self.spec = _c_spec(stage, vehicle, levels or {})
+        specs = (Spec * len(kits))(*(_c_spec(stage, vehicle, dict(zip(PARTS, k))) for k in kits))
         self.ptr = self.c.sim_new(
-            ct.byref(self.spec), t.heights, len(t.heights), t.cx, t.cy, t.cv, len(t.cx),
+            specs, len(kits), int(shuffle), t.heights, len(t.heights), t.cx, t.cy, t.cv, len(t.cx),
             t.chunk, len(t.chunk), t.fx, t.fy, len(t.fx), n, threads, seed)
         self.obs = np.zeros((n, SIZE), np.float32)
         self.rew = np.zeros(n, np.float32)

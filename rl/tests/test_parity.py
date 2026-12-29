@@ -7,9 +7,9 @@ import pytest
 
 from hill_climb_race.run import Run, autopilot
 from hill_climb_race.stages import STAGES
-from hill_climb_race.vehicles import VEHICLES
+from hill_climb_race.vehicles import PARTS, VEHICLES
 from rl.features import observe
-from rl.sim import Sim, Track
+from rl.sim import STOCK, Sim, Track
 
 
 def scribble(seed):
@@ -22,19 +22,23 @@ def scribble(seed):
     return drive
 
 
-@pytest.mark.parametrize("stage,vehicle,driver", [
-    (0, 0, autopilot), (0, 0, scribble(1)), (0, 0, scribble(2)), (0, 0, scribble(3)),
-    (3, 4, autopilot), (5, 3, autopilot)])
-def test_same_result_as_the_game(stage, vehicle, driver):
+KIT = (9, 4, 7, 12)
+
+
+@pytest.mark.parametrize("stage,vehicle,driver,kit", [
+    (0, 0, autopilot, STOCK), (0, 0, autopilot, KIT), (0, 0, scribble(4), KIT),
+    (3, 4, autopilot, KIT), (5, 3, autopilot, KIT), (0, 0, scribble(1), STOCK), (0, 0, scribble(2), STOCK), (0, 0, scribble(3), STOCK),
+    (3, 4, autopilot, STOCK), (5, 3, autopilot, STOCK)])
+def test_same_result_as_the_game(stage, vehicle, driver, kit):
     stage, vehicle = STAGES[stage], VEHICLES[vehicle]
-    run = Run(stage, vehicle, {})
-    sim = Sim(1, 1, stage=stage, vehicle=vehicle, track=Track(stage, 3000))
+    run = Run(stage, vehicle, dict(zip(PARTS, kit)))
+    sim = Sim(1, 1, stage=stage, vehicle=vehicle, kits=(kit,), track=Track(stage, 3000))
     sim.reset()
     rng, obs = random.Random(5), np.zeros_like(sim.obs[0])
     while not run.over and run.time < 100:
         if len(vehicle.wheels) == 2:
             sim.c.sim_observe(sim.ptr, obs)
-            np.testing.assert_allclose(obs, observe(run), atol=1e-4)
+            np.testing.assert_allclose(obs, observe(run, kit), atol=1e-4)
         gas, brake = driver(run)
         dt = rng.uniform(1 / 62, 1 / 40)
         run.update(dt, gas, brake)

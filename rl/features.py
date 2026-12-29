@@ -10,7 +10,7 @@ import numpy as np
 OFFSETS = (-4, -2, -1, 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12,
            14, 17, 20, 24, 28, 33, 38, 44, 50, 58, 66, 75)
 COINS = 4
-SIZE = 54
+SIZE = 58
 DECISION = 4 / 60  # seconds each action is held
 PEDALS = ((False, False), (True, False), (False, True))  # coast, gas, brake
 
@@ -34,7 +34,8 @@ def _coins(run):
     return out + [3.0, 0.0] * (COINS - len(ahead))
 
 
-def observe(run) -> np.ndarray:
+def observe(run, kit=(0, 0, 0, 0)) -> np.ndarray:
+    """kit: upgrade levels (engine, suspension, tyres, special) of the car in this run."""
     car, height = run.car, run.terrain.height
     here, sin, cos = height(car.x), math.sin(car.angle), math.cos(car.angle)
     up, air = car.y - here, run._air_time
@@ -51,7 +52,7 @@ def observe(run) -> np.ndarray:
         run.fuel / run.spec.fuel, float(run.fuel <= 0),
         can / 300, min(can / max(run.fuel, 1), 45) / 15,
         _clamp(math.log(1 + max(car.x, 0) / 500), 0, 5),
-        *_coins(run)], dtype=np.float32)
+        *_coins(run), *(level / 10 for level in kit)], dtype=np.float32)
 
 
 def _next_can(run) -> float:
@@ -68,6 +69,7 @@ class Policy:
             self.layers = [(data[f"w{n}"], data[f"b{n}"]) for n in range(len(data.files) // 2)]
 
     def __call__(self, obs) -> int:
+        obs = obs[:self.layers[0][0].shape[1]]  # older models do not see the upgrades
         *hidden, (w, b) = self.layers
         for hw, hb in hidden:
             obs = np.tanh(hw @ obs + hb)
@@ -77,14 +79,15 @@ class Policy:
 class Driver:
     """Presses the pedals: a new decision every DECISION seconds of game time."""
 
-    def __init__(self, policy):
+    def __init__(self, policy, kit=(0, 0, 0, 0)):
+        self.kit = kit
         self.policy, self.run, self.wait, self.pedals = policy, None, 0.0, PEDALS[0]
 
     def __call__(self, run, dt: float):
         if run is not self.run:
             self.run, self.wait = run, 0.0
         if self.wait <= 1e-9:
-            self.pedals = PEDALS[self.policy(observe(run))]
+            self.pedals = PEDALS[self.policy(observe(run, self.kit))]
             self.wait += DECISION
         self.wait -= dt
         return self.pedals
