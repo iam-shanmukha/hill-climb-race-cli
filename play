@@ -1,0 +1,4 @@
+#!/bin/sh
+# Start the game from anywhere: symlink this file into your PATH if you like.
+here=$(dirname "$(readlink -f "$0")")
+PYTHONPATH="$here" exec python3 -m hill_climb_race "$@"

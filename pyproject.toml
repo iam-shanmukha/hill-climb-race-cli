@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hill-climb-race-cli"
+description = "A hill climb racing game with real physics, right in your terminal"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Shanmukha Vishnu" }]
+keywords = ["game", "terminal", "tui", "cli", "hill climb", "racing", "physics"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: Games/Entertainment :: Arcade",
+    "Topic :: Games/Entertainment :: Simulation",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/iam-shanmukha/hill-climb-race-cli"
+Issues = "https://github.com/iam-shanmukha/hill-climb-race-cli/issues"
+
+[project.scripts]
+hillclimb = "hill_climb_race.app:main"
+hill-climb-race-cli = "hill_climb_race.app:main"
+
+[tool.setuptools]
+packages = ["hill_climb_race"]
+
+[tool.setuptools.dynamic]
+version = { attr = "hill_climb_race.__version__" }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
