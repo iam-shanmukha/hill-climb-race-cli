@@ -16,7 +16,8 @@ RUNS = Path(__file__).parent / "runs"
 # reward: per metre, per coin (relative to local coin value), trick cap, crash, out of fuel, per can
 WEIGHTS = np.array([0.05, 0.3, 2.0, 10.0, 5.0, 5.0])
 # upgrade levels used to compare models when training with --upgrades
-TEST_KITS = (STOCK, (3, 3, 3, 3), (6, 6, 6, 6), (9, 9, 9, 9), (12, 12, 12, 12))
+TEST_KITS = (STOCK, (3, 3, 3, 3), (6, 6, 6, 6), (9, 9, 9, 9), (12, 12, 12, 12),
+             (16, 16, 16, 16))
 LIMIT = 300  # seconds of game time before a training race is cut off
 GAMMA, LAMBDA, CLIP = 0.998, 0.95, 0.2
 
@@ -62,8 +63,11 @@ def load_weights(net, path, device):
 
 
 def random_kits(n, top, rng):
-    """Upgrade mixes for training: one in five stock, the rest around a common level."""
+    """Upgrade mixes for training: a fifth stock, two fifths lightly upgraded, the rest any level.
+
+    Light kits get extra practice because they crashed most."""
     base = rng.uniform(0, top, (n, 1))
+    base[: 3 * n // 5] *= min(1.0, 6 / top)
     kits = np.clip(np.rint(base + rng.uniform(-4, 4, (n, 4))), 0, top).astype(int)
     kits[: n // 5] = 0
     return [tuple(int(v) for v in k) for k in kits]
@@ -176,7 +180,7 @@ def main():
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
     kits = random_kits(512, a.upgrades, np.random.default_rng(a.seed)) if a.upgrades else (STOCK,)
     sim = Sim(a.cars, a.threads, a.seed, kits=kits, shuffle=True)
-    test = Sim(160 if a.upgrades else 64, a.threads, 10_000, track=sim.track,
+    test = Sim(192 if a.upgrades else 64, a.threads, 10_000, track=sim.track,
                kits=TEST_KITS if a.upgrades else (STOCK,))
     obs, start, best, n = sim.reset(a.near, a.far, 0.3, True), time.time(), -1.0, 0
     with open(out / "log.csv", "w", newline="") as f:
