@@ -1,6 +1,6 @@
 # Hill Climb Race CLI
 
-A hill climb racing game with real physics, right in your terminal. Python 3.10+, no dependencies, Linux and macOS.
+A hill climb racing game with real physics, right in your terminal. Python 3.8+ (Ubuntu 20.04 or newer), no dependencies, Linux and macOS.
 
 ![Gameplay](https://raw.githubusercontent.com/iam-shanmukha/hill-climb-race-cli/main/docs/demo.gif)
 
